@@ -5997,11 +5997,13 @@ function startRace() {
   underdogDone = false;
   setupBots();
   setState('race');
-  Stalls.openAt = T; stallClang();
+  // Không mang bất kỳ lực/tốc độ nào từ phòng chờ vào cuộc đua.
+  // Người chơi phải tap sau chữ XUẤT PHÁT thì bò mới bắt đầu di chuyển.
   for (const r of racers) {
-    if (r.startBoost > 0) { r.boost = r.startBoost; r.surge = 1.6; r.startBoost = 0; }
-    if (r.startBuff) { r.buffV = r.startBuff.v; r.buffT = r.startBuff.t; r.startBuff = null; }
+    r.v = 0; r.animV = 0; r.tapSpeed = 0; r.lastTapAt = -99;
+    r.boost = 0; r.likeBoost = 0; r.buffV = 0; r.buffT = 0;
   }
+  Stalls.openAt = T; stallClang();
   banner('XUẤT PHÁT!', 'small');
   // Tiếng cửa tre bật "bạch" phải nghe rõ trước: chiêng và tiếng reo hò vào sau một nhịp, kẻo lấn mất
   setTimeout(() => { gong(); cheer(1.2); }, 280); Music.restart();
@@ -6764,7 +6766,7 @@ function simulate(dt) {
       if (tapping && r.buffT > 0) {
         v += r.buffV; r.buffT -= dt;
         if (!r.quietBuff) r.surge = Math.max(r.surge, 0.8);          // giữ vòng sáng vàng suốt lúc buff quà còn hiệu lực
-      } else if (!tapping) r.quietBuff = false;
+      } else if (!tapping) { r.quietBuff = false; r.tapSpeed = 0; }
       if (r.stun > 0) v *= 0.45;
       v *= 1 - 0.9 * trackSlope(START_S - r.z);   // leo dốc chậm lại, đổ dốc lao nhanh hơn
       r.v = clamp(v, 0, 30);
@@ -7350,7 +7352,8 @@ function springTo(s, key, target, dt, k = 70, damp = 9) {
 function animateGait(r, dt) {
   // Nhịp chân bám tốc độ đã làm mượt: quà làm tốc độ nhảy vọt trong một khung, chân đổi nhịp đột ngột trông như giật
   const lastV = r.animV === undefined ? r.v : r.animV;
-  r.animV = lastV + (r.v - lastV) * (1 - Math.exp(-5 * dt));
+  // Vận tốc vật lý bằng 0 thì chân bò cũng dừng ngay, tránh cảm giác bò vẫn tự chạy sau khi ngừng tap.
+  r.animV = r.v <= 0.001 ? 0 : lastV + (r.v - lastV) * (1 - Math.exp(-5 * dt));
   const v = r.animV;
   // Gia tốc lấy từ tốc độ đã làm mượt: tốc độ thật nhảy vọt trong một khung lúc có quà, đạo hàm của nó chỉ là một gai
   r.animAcc = (r.animAcc || 0) + (clamp(dt > 0 ? (v - lastV) / dt : 0, -12, 12) - (r.animAcc || 0)) * (1 - Math.exp(-4 * dt));
@@ -7663,7 +7666,8 @@ const Cam = { shot: 'wide', shotT: 0, cycle: 0, cutT: -99, railSide: 1, shake: 0
 // Không có ai tụt xa thì 'back' tự bỏ qua, sang cảnh kế
 // Bỏ hết cận thì trận nhìn xa và đều đều; chủ kênh muốn thêm lại vài cảnh cận ngắn xen giữa các cảnh toàn: 'close' cận
 // chếch trước đôi dẫn đầu, 'player' cận đôi của một người chơi thật (không có người chơi thật thì tự bỏ qua)
-const RACE_SHOTS = [['wideSide', 12], ['wideFront', 12], ['wideBack', 12]];
+// Chỉ ba góc toàn cảnh, mỗi góc giữ lâu để người xem theo dõi được cuộc đua.
+const RACE_SHOTS = [['wideSide', 30], ['wideFront', 30], ['wideBack', 30]];
 const BASE_SHOTS = RACE_SHOTS.map((s) => s[0]);
 const CLOSE_SHOTS = ['close', 'player'];
 const CUT_GAP = 2.5;   // cảnh chen ngang (quà vừa, đôi chạy cuối) phải cách lần cắt trước ít nhất chừng này giây
@@ -7674,6 +7678,35 @@ const AWAY_SHOTS = ['rage', 'gift', 'talk'];
 const canCutTo = (name, until) => Cam.shot === name || (T - Cam.cutT > CUT_GAP && T - (Cam.awayT ?? -99) > (name === 'gift' ? 5 : 12) && until - T > 1.5
   && Cam.shot !== 'landmark' && Cam.shot !== 'lmcine');
 const camTarget = new THREE.Vector3(), camLookTarget = new THREE.Vector3(), camJitter = new THREE.Vector3();
+const fitCenter = new THREE.Vector3(), fitDir = new THREE.Vector3();
+// Đặt camera theo một khối cầu bao toàn bộ sáu tay đua. Dùng góc nhìn hẹp nhất của màn hình
+// (màn 9:16 là chiều ngang) nên cả người đầu lẫn người cuối vẫn nằm trong khung ở mọi khúc cua.
+function fitAllRacers(view) {
+  const all = racers.filter((r) => !r.onPodium);
+  if (!all.length) {
+    const c = W(0, 0); camTarget.set(c.x, c.y + 12, c.z + 18); camLookTarget.set(c.x, c.y + 1, c.z); return;
+  }
+  fitCenter.set(0, 0, 0);
+  for (const r of all) fitCenter.add(r.group.position);
+  fitCenter.multiplyScalar(1 / all.length); fitCenter.y += 1.4;
+  let radius = 7;
+  for (const r of all) radius = Math.max(radius, fitCenter.distanceTo(r.group.position) + 4.5);
+
+  const midZ = all.reduce((sum, r) => sum + r.z, 0) / all.length;
+  const ahead = W(midZ - 3, 0), behind = W(midZ + 3, 0);
+  const fx = ahead.x - behind.x, fz = ahead.z - behind.z, fl = Math.hypot(fx, fz) || 1;
+  if (view === 'front') fitDir.set(fx / fl, 0.28, fz / fl);
+  else if (view === 'back') fitDir.set(-fx / fl, 0.28, -fz / fl);
+  else fitDir.set(-fz / fl, 0.4, fx / fl);
+  fitDir.normalize();
+
+  const verticalHalf = THREE.MathUtils.degToRad(58 / 2);
+  const horizontalHalf = Math.atan(Math.tan(verticalHalf) * camera.aspect);
+  const limitingHalf = Math.min(verticalHalf, horizontalHalf);
+  const distance = radius / Math.sin(limitingHalf * 0.72);
+  camTarget.copy(fitCenter).addScaledVector(fitDir, distance);
+  camLookTarget.copy(fitCenter);
+}
 function setShot(name) {
   if (Cam.shot === name) return;
   if (AWAY_SHOTS.includes(Cam.shot)) Cam.awayT = T;   // mốc tính từ lúc cảnh chen ngang kết thúc
@@ -7855,24 +7888,15 @@ function updateCamera(dt) {
     };
     switch (Cam.shot) {
       case 'wideSide': {
-        const all = racers.filter((r) => !r.onPodium), zs = all.map((r) => r.z);
-        const near = Math.min(...zs), far = Math.max(...zs), mid = (near + far) / 2, span = Math.max(8, far - near);
-        target(mid, HALF_W + Math.max(20, span * 0.75), Math.max(11, span * 0.38));
-        look(mid, 0, 1.0);
+        fitAllRacers('side');
         break;
       }
       case 'wideFront': {
-        const all = racers.filter((r) => !r.onPodium), zs = all.map((r) => r.z);
-        const near = Math.min(...zs), far = Math.max(...zs), mid = (near + far) / 2, span = Math.max(8, far - near);
-        target(near - Math.max(20, span * 0.65), 0, Math.max(8, span * 0.28));
-        look(mid, 0, 1.0);
+        fitAllRacers('front');
         break;
       }
       case 'wideBack': {
-        const all = racers.filter((r) => !r.onPodium), zs = all.map((r) => r.z);
-        const near = Math.min(...zs), far = Math.max(...zs), mid = (near + far) / 2, span = Math.max(8, far - near);
-        target(far + Math.max(20, span * 0.65), 0, Math.max(8, span * 0.28));
-        look(mid, 0, 1.0);
+        fitAllRacers('back');
         break;
       }
       case 'gate': {  // vừa mở cổng: máy đón đầu, cả đàn ùa về phía ống kính

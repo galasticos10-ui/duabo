@@ -100,15 +100,15 @@ class OfflineBridge:
         return f"{public_scheme}://{authority}/join"
 
     def status(self) -> dict:
+        active = [p for p in self.players.values() if p["id"] in self.controllers]
         return {
             "type": "room_status",
-            "count": len(self.players),
+            # Chỉ tay cầm đang nối WebSocket mới là người chơi thật trong phòng.
+            # POST /join chưa mở tay cầm chỉ là một reservation ngắn, không được hiện như player cũ.
+            "count": len(active),
             "max": MAX_PLAYERS,
-            "players": [{"id": p["id"], "name": p["name"]} for p in self.players.values()],
-            "activePlayers": [
-                {"id": p["id"], "name": p["name"]}
-                for p in self.players.values() if p["id"] in self.controllers
-            ],
+            "players": [{"id": p["id"], "name": p["name"]} for p in active],
+            "activePlayers": [{"id": p["id"], "name": p["name"]} for p in active],
             **self.game_state,
         }
 
@@ -194,8 +194,10 @@ class OfflineBridge:
         self.games.add(ws)
         self.log("MÀN HÌNH GAME | đã kết nối")
         await self.send_json(ws, self.status())
+        # Không dựng lại reservation hoặc tay cầm đã rớt trên màn hình game mới.
         for p in self.players.values():
-            await self.send_json(ws, {"type": "join_race", "userId": p["id"], "nickname": p["name"], "text": ""})
+            if p["id"] in self.controllers:
+                await self.send_json(ws, {"type": "join_race", "userId": p["id"], "nickname": p["name"], "text": ""})
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
