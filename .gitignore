@@ -1,0 +1,12 @@
+.venv/
+.tools/
+.idea/
+.agents/
+.codex/
+__pycache__/
+*.py[cod]
+*.log
+data/
+.env
+.env.*
+.DS_Store

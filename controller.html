@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <title>Tay đua bò</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; color: #fff7dc;
+      background: radial-gradient(circle at 50% 20%, #563619, #160c06 65%); overflow: hidden; }
+    main { width: min(92vw, 460px); text-align: center; }
+    h1 { color: #ffd34d; font-size: clamp(28px, 9vw, 44px); margin: 0 0 8px; }
+    p { opacity: .82; line-height: 1.5; }
+    input { width: 100%; border: 2px solid #8b6326; border-radius: 16px; padding: 16px; font: inherit;
+      font-size: 20px; color: white; background: #21130c; outline: none; }
+    .primary, .leave { width: 100%; border: 0; border-radius: 16px; padding: 16px; margin-top: 14px; font: inherit;
+      font-weight: 900; font-size: 20px; color: #281000; background: linear-gradient(#ffd95c, #eaa70e); }
+    #controller { display: none; }
+    #arrow { width: min(72vw, 320px); aspect-ratio: 1; margin: 22px auto 12px; border: 8px solid #ffe174;
+      border-radius: 50%; display: grid; place-items: center; color: white; background: linear-gradient(145deg, #f54c2f, #a80f08);
+      box-shadow: 0 14px 0 #6e0905, 0 22px 35px #000a; touch-action: manipulation; user-select: none; }
+    #arrow span { font-size: min(35vw, 160px); line-height: 1; transform: translateX(5%); }
+    #arrow.down { transform: translateY(8px) scale(.97); box-shadow: 0 6px 0 #6e0905, 0 12px 22px #0008; }
+    #rate { font-size: 22px; font-weight: 800; color: #ffd34d; min-height: 30px; }
+    #status { min-height: 48px; }
+    .leave { width: auto; padding: 9px 18px; background: #42271a; color: #e9d8c9; font-size: 14px; }
+    .error { color: #ff8d80; }
+  </style>
+</head>
+<body>
+<main>
+  <section id="login">
+    <h1>🐂 ĐUA BÒ</h1>
+    <p>Nhập tên để vào trường đua</p>
+    <input id="name" maxlength="24" autocomplete="nickname" placeholder="Tên của bạn">
+    <button class="primary" id="join">VÀO CHƠI</button>
+    <p id="loginStatus"></p>
+  </section>
+  <section id="controller">
+    <h1 id="hello"></h1>
+    <p id="status">Đang kết nối với trường đua…</p>
+    <button id="arrow" aria-label="Tap để chạy"><span>➤</span></button>
+    <div id="rate">TAP THẬT NHANH!</div>
+    <button class="leave" id="leave">Rời phòng</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('duabo.player.token') || '';
+let playerName = localStorage.getItem('duabo.player.name') || '';
+let ws, decay;
+$('name').value = playerName;
+
+async function join() {
+  const name = $('name').value.trim();
+  if (!name) { $('loginStatus').textContent = 'Hãy nhập tên của bạn'; return; }
+  $('join').disabled = true; $('loginStatus').textContent = 'Đang vào phòng…';
+  try {
+    const res = await fetch('/offline/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, token }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Không vào được phòng');
+    token = data.token; playerName = data.player.name;
+    localStorage.setItem('duabo.player.token', token); localStorage.setItem('duabo.player.name', playerName);
+    showController(); connect();
+  } catch (err) { $('loginStatus').textContent = err.message; $('loginStatus').className = 'error'; }
+  finally { $('join').disabled = false; }
+}
+function showController() {
+  $('login').style.display = 'none'; $('controller').style.display = 'block'; $('hello').textContent = playerName;
+}
+function connect() {
+  ws?.close();
+  ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/offline/controller-ws?token=' + encodeURIComponent(token));
+  ws.onopen = () => $('status').textContent = 'Đã kết nối · chờ cuộc đua bắt đầu';
+  ws.onmessage = (event) => {
+    let d; try { d = JSON.parse(event.data); } catch { return; }
+    if (d.type === 'room_status' || d.type === 'ready') {
+      const text = { lobby: `Chờ người chơi (${d.count}/${d.max})`, ready: 'Chuẩn bị xuất phát!', race: 'TAP NHANH ĐỂ TĂNG TỐC!', result: 'Đã về đích!' };
+      $('status').textContent = text[d.state] || 'Đã kết nối';
+    }
+    if (d.type === 'tap_ack') {
+      $('rate').textContent = d.rate >= 15 ? '🔥 CỰC NHANH!' : d.rate >= 9 ? '⚡ RẤT NHANH!' : d.rate >= 4 ? 'NHANH HƠN NỮA!' : 'TAP THẬT NHANH!';
+      clearTimeout(decay); decay = setTimeout(() => $('rate').textContent = 'TAP THẬT NHANH!', 700);
+    }
+  };
+  ws.onclose = () => { $('status').textContent = 'Mất kết nối, đang nối lại…'; setTimeout(connect, 1000); };
+}
+function tap(event) {
+  event.preventDefault();
+  if (ws?.readyState === WebSocket.OPEN) ws.send('{"type":"tap"}');
+  $('arrow').classList.add('down'); setTimeout(() => $('arrow').classList.remove('down'), 65);
+  navigator.vibrate?.(12);
+}
+$('join').onclick = join;
+$('name').onkeydown = (e) => { if (e.key === 'Enter') join(); };
+$('arrow').addEventListener('pointerdown', tap);
+$('leave').onclick = async () => {
+  ws?.close(); await fetch('/offline/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});
+  localStorage.removeItem('duabo.player.token'); token = ''; location.reload();
+};
+// Sau khi server khởi động lại, đăng ký lại token cũ thay vì kẹt ở vòng nối lại WebSocket.
+if (token && playerName) join();
+</script>
+</body>
+</html>
