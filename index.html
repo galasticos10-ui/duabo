@@ -10,9 +10,9 @@
 body.safe { --st: calc(var(--u) * 7); --sb: calc(var(--u) * 22); }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #1b120b; color: #fff; font-family: 'Be Vietnam Pro', system-ui, sans-serif; overflow: hidden; }
-#app { display: flex; height: 100%; justify-content: center; gap: 0; }
+#app { display: flex; width: 100%; height: 100%; justify-content: center; gap: 0; }
 #sim, #simToggle, #giftGuide, #likeGoal { display: none !important; }
-#stage { position: relative; height: 100%; aspect-ratio: 9 / 16; max-width: 100%; overflow: hidden; background: #000; flex: none; }
+#stage { position: relative; width: 100%; height: 100%; overflow: hidden; background: #000; flex: none; }
 body.obs #stage { width: 100%; aspect-ratio: auto; }
 body.obs #sim { display: none; }
 #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -328,6 +328,16 @@ body.safe #lobby .time { font-size: calc(var(--u) * 4.2); }
     font-size: 24px; box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
   body.obs #simToggle { display: none; }
 }
+/* Màn hình chính trên máy tính dùng bố cục ngang. Giới hạn bề rộng các bảng để HUD không che mất sân đua. */
+@media (min-width: 761px) and (min-aspect-ratio: 4/3) {
+  #offlineJoin { width: calc(var(--u) * 15); }
+  #minimap { width: 12%; max-width: calc(var(--u) * 18); }
+  #board { width: 24%; max-width: calc(var(--u) * 31); }
+  #mc { width: min(70%, calc(var(--u) * 88)); }
+  #lobby, #result { width: min(68%, calc(var(--u) * 90)); }
+  #introCard { width: min(62%, calc(var(--u) * 82)); }
+  #champ { width: min(72%, calc(var(--u) * 92)); }
+}
 #sim h3 { margin: 4px 0 10px; color: var(--gold); }
 #sim fieldset { border: 1px solid #4a3322; border-radius: 10px; margin: 0 0 12px; padding: 10px; }
 #sim legend { padding: 0 6px; color: #f0c98a; font-weight: 700; }
@@ -506,21 +516,20 @@ if (CONTRAST !== 1 || SATURATE !== 1) document.getElementById('c').style.filter 
 // Bản này chỉ vận hành offline/LAN; không nhận khóa hay kết nối dịch vụ LIVE.
 const LIVE_KEY = '';
 const keyed = (url) => (LIVE_KEY ? `${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(LIVE_KEY)}` : url);
-// &fit=1 (file mo-live*.bat): cửa sổ kiểu ứng dụng của Edge tự đặt cỡ để phần hình đúng 9:16 và cao tối đa vùng làm việc.
-// LIVE Studio chụp cửa sổ rồi kéo lên khung 1080x1920: lệch tỉ lệ thì bị cắt hoặc chừa viền, cửa sổ nhỏ thì hình mờ.
+// &fit=1: cửa sổ kiểu ứng dụng tự đặt theo khung ngang 16:9 và vừa vùng làm việc.
 // Đặt một lần lúc mở; lần hai chỉ chạy nếu Edge vừa tự khôi phục cỡ cũ, nên cửa sổ không giật qua lại.
 // Trong thẻ trình duyệt thường hay nguồn nhúng của OBS/LIVE Studio, resizeTo không có tác dụng.
 if (params.has('fit')) {
   const fitWindow = () => {
     const chromeW = outerWidth - innerWidth, chromeH = outerHeight - innerHeight;
-    const h = Math.floor((screen.availHeight - chromeH) / 16) * 16, w = h * 9 / 16;
+    const h = Math.floor((screen.availHeight - chromeH) / 9) * 9, w = h * 16 / 9;
     if (innerWidth === w && innerHeight === h) return;
     try { moveTo((screen.availLeft || 0) + 40, screen.availTop || 0); resizeTo(w + chromeW, h + chromeH); } catch {}
   };
   fitWindow(); setTimeout(fitWindow, 1500);
 }
-// Chiều dài một vòng đua (m). Hình đường cố định, co giãn cho vừa đúng số này
-const TRACK = Math.max(400, +params.get('len') || 600);   // ~1 phút 55 giây một vòng khi không có quà
+// Chiều dài một vòng đua cố định 400 m.
+const TRACK = 400;
 const LOBBY_SEC = Math.max(10, +params.get('lobby') || 40);   // dài hơn trước để kịp quay cận từng đôi ra sân
 const COUNT_SEC = 5;          // đếm ngược 5-4-3-2-1 sau màn chốt đội hình và lướt máy quay
 const FILL_LEAD = 5;          // bò nhà vào rải rác lúc chờ, xong trước khi hết giờ chừng này giây
@@ -535,7 +544,8 @@ const MAX_RACERS = 6;
 // Chế độ kiểm thử riêng: mở ?test2=1 để hai tay đua cũng có thể xuất phát.
 // Link game bình thường vẫn luôn yêu cầu đủ 6 người.
 const START_PLAYERS = params.has('test2') ? 2 : MAX_RACERS;
-const LANES = 6, LANE_W = 1.8;
+// Nới mỗi làn thêm 1/3 để sáu đội không đứng sát nhau ở vạch xuất phát và khi đua.
+const LANES = 6, LANE_W = 2.4;
 const ROW_GAP = 4.6;          // một đôi bò kèm bừa dài khoảng 3,1 m, hàng sau phải lùi hơn thế
 const CONTACT = 3.05;         // khoảng cách tâm hai đôi cùng làn khi bò sau chạm bừa đôi trước
 const START_Z = 2;
@@ -855,7 +865,7 @@ scene.background = canvasTex(4, 256, (g, w, h) => {
 
 // Mặt phẳng gần 0,35 m (không phải 0,1): độ chính xác chiều sâu ở xa tăng ~3,5 lần. Với 0,1 m, các lớp mặt đất cách nhau
 // ~1 cm (nền phố vẽ, nền nhựa, ruộng) ở xa hơn ~100 m giành nhau hiện ra, map Sài Gòn nháy liên tục. Cảnh cận nhất vẫn cách ống kính > 2 m
-const camera = new THREE.PerspectiveCamera(52, 9 / 16, 0.35, 420);
+const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.35, 420);
 const hemi = new THREE.HemisphereLight(0xfff3dc, 0x6b5636, 1.1);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe2b3, 2.4);
@@ -964,7 +974,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  // Màn điện thoại cao hơn 9:16: lấy cả bề ngang làm mốc để chữ và bảng HUD không tràn ra hai bên
+  // Chuẩn hoá HUD theo chiều cao của khung ngang 16:9; màn hẹp vẫn tự co theo bề ngang.
   document.documentElement.style.setProperty('--u', Math.min(h / 100, w / 56.25) + 'px');
 }
 new ResizeObserver(resize).observe(stage);
