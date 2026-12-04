@@ -25,6 +25,20 @@ body.obs #sim { display: none; }
 #offlineJoin img { display: block; width: 100%; padding: 4px; border-radius: calc(var(--u) * .6); background: #fff; }
 #offlineJoin b { display: block; margin-bottom: calc(var(--u) * .35); color: var(--gold); font-size: calc(var(--u) * 1.15); }
 #offlineJoin span { display: block; margin-top: calc(var(--u) * .35); font-size: calc(var(--u) * .9); font-weight: 800; }
+#adminToggle { position: absolute; z-index: 60; right: calc(var(--u) * 1.2); bottom: calc(var(--u) * 1.2);
+  pointer-events: auto; border: 2px solid var(--gold); border-radius: 99px; padding: calc(var(--u) * .55) calc(var(--u) * 1.1);
+  color: #fff; background: rgba(24, 12, 5, .92); font: inherit; font-weight: 900; cursor: pointer; }
+#adminPanel { position: absolute; z-index: 59; right: calc(var(--u) * 1.2); bottom: calc(var(--u) * 6);
+  width: calc(var(--u) * 29); padding: calc(var(--u) * .9); pointer-events: auto; display: none;
+  border: 2px solid var(--gold); border-radius: calc(var(--u) * 1); background: rgba(18, 9, 4, .94); box-shadow: 0 8px 28px #000b; }
+#adminPanel.open { display: block; }
+#adminPanel b { display: block; margin-bottom: calc(var(--u) * .6); color: var(--gold); }
+#adminPanel .adminRow { display: flex; flex-wrap: wrap; gap: calc(var(--u) * .45); }
+#adminPanel button { flex: 1; min-width: calc(var(--u) * 7); border: 1px solid #8f6a25; border-radius: calc(var(--u) * .55);
+  padding: calc(var(--u) * .55); color: #fff; background: #402619; font: inherit; font-weight: 800; cursor: pointer; }
+#adminPanel button.active { color: #241000; background: var(--gold); }
+#adminStart { width: 100%; margin-bottom: calc(var(--u) * .7); background: #b92716 !important; border-color: #ff8068 !important; }
+#adminState { display: block; margin-top: calc(var(--u) * .55); opacity: .75; font-size: calc(var(--u) * .85); }
 
 #top { position: absolute; top: calc(var(--u) * 1.2 + var(--st)); left: calc(var(--u) * 1.2); right: calc(var(--u) * 1.2);
   background: var(--panel); border-radius: calc(var(--u) * 1); padding: calc(var(--u) * .5) calc(var(--u) * .9);
@@ -362,6 +376,18 @@ body.safe #lobby .time { font-size: calc(var(--u) * 4.2); }
   <div id="stage">
     <canvas id="c"></canvas>
     <div id="offlineJoin"><b>QUÉT QR VÀO ĐUA</b><img id="offlineQr" alt="QR vào phòng"><span id="offlineCount">0/6 NGƯỜI CHƠI</span></div>
+    <button id="adminToggle">ĐIỀU KHIỂN</button>
+    <div id="adminPanel">
+      <b>ĐIỀU KHIỂN TRẬN ĐẤU</b>
+      <button id="adminStart">BẮT ĐẦU / BỎ QUA ĐẾM NGƯỢC</button>
+      <div class="adminRow">
+        <button data-camera="auto" class="active">TỰ ĐỘNG</button>
+        <button data-camera="wideFront">PHÍA TRƯỚC</button>
+        <button data-camera="wideBack">PHÍA SAU</button>
+        <button data-camera="wideSide">GÓC BÊN</button>
+      </div>
+      <span id="adminState">Camera: tự động</span>
+    </div>
     <div class="layer" id="labels"></div>
     <div class="layer" id="cheers"></div>
     <div class="layer" id="floats"></div>
@@ -4962,13 +4988,12 @@ function onLike(u, count) {
   const cap = LIKE_CAP * catchUp;   // trần theo vị trí: dẫn đầu ~1,2 m/s, bị bỏ xa tới ~4,2 m/s
   if (r.likeBoost < cap) r.likeBoost = Math.min(cap, r.likeBoost + LIKE_STEP * count * (1 - r.likeBoost / cap));
 }
-// Tay cầm LAN gửi mỗi lần bấm thành một tap. Tap nhanh thì lực đẩy lớn hơn; ngừng tap thì
-// lực tự giảm trong updateRace. Máy chủ giới hạn 18 tap/giây để chống auto-click.
+// Tay cầm gửi tap theo lô ngắn để Wi-Fi không làm rơi nhịp. Tap nhanh thì lực đẩy lớn hơn.
 function onTap(u, count = 1) {
   const r = byId.get(u.id);
   if (!r || state !== 'race' || r.finished) return;
-  // Mỗi tap tạo lực đẩy ngắn. Sau 0,3 giây không có tap, vận tốc về đúng 0.
-  r.tapSpeed = Math.min(14, r.tapSpeed + 1.15 * count);
+  // Khoảng đệm mạng 0,5 giây ở simulate(): mất một gói ngắn không làm bò đứng khựng ngay.
+  r.tapSpeed = Math.min(18, r.tapSpeed + 1.35 * count);
   r.lastTapAt = performance.now() / 1000;
   r.lastLikeT = T;
 }
@@ -5909,9 +5934,10 @@ function introDonor(r) {
   Intro.steps.splice(at, 0, { phase: 'flyby', r, min: 1.1, max: 4.5, parts, enter() { showIntroCard(r, true); drum(1); } });
   preloadLines(parts);
 }
-function startReady() {
+function startReady(force = false) {
   // Phòng offline chỉ xuất phát khi đủ 6 người thật; không tự thêm bò máy.
-  if (racers.filter((r) => !r.house).length < START_PLAYERS) return;
+  const playerCount = racers.filter((r) => !r.house).length;
+  if ((!force && playerCount < START_PLAYERS) || playerCount < 1) return;
   Cam.flyR = null;
   landWalkers(); resetEntrances();
   // Cả đàn đang đứng chờ ngoài chuồng bước lên vào ô cho thẳng hàng xuất phát
@@ -6769,9 +6795,9 @@ function simulate(dt) {
     } else {
       r.boost *= Math.exp(-0.45 * dt);
       r.likeBoost = 0;
-      r.tapSpeed *= Math.exp(-1.25 * dt);
+      r.tapSpeed *= Math.exp(-1.8 * dt);
       r.stun = Math.max(0, r.stun - dt);
-      const tapping = performance.now() / 1000 - r.lastTapAt <= 0.3;
+      const tapping = performance.now() / 1000 - r.lastTapAt <= 0.5;
       let v = tapping ? r.tapSpeed + r.boost : 0;
       if (tapping && r.buffT > 0) {
         v += r.buffV; r.buffT -= dt;
@@ -7676,9 +7702,10 @@ const Cam = { shot: 'wide', shotT: 0, cycle: 0, cutT: -99, railSide: 1, shake: 0
 // Không có ai tụt xa thì 'back' tự bỏ qua, sang cảnh kế
 // Bỏ hết cận thì trận nhìn xa và đều đều; chủ kênh muốn thêm lại vài cảnh cận ngắn xen giữa các cảnh toàn: 'close' cận
 // chếch trước đôi dẫn đầu, 'player' cận đôi của một người chơi thật (không có người chơi thật thì tự bỏ qua)
-// Chỉ ba góc toàn cảnh, mỗi góc giữ lâu để người xem theo dõi được cuộc đua.
-const RACE_SHOTS = [['wideSide', 30], ['wideFront', 30], ['wideBack', 30]];
+// Ba góc truyền hình luân phiên đủ lâu để theo dõi, nhưng không giữ tới 30 giây gây cảm giác camera bị đứng.
+const RACE_SHOTS = [['wideFront', 11], ['wideSide', 11], ['wideBack', 11]];
 const BASE_SHOTS = RACE_SHOTS.map((s) => s[0]);
+const AdminCam = { manual: null };
 const CLOSE_SHOTS = ['close', 'player'];
 const CUT_GAP = 2.5;   // cảnh chen ngang (quà vừa, đôi chạy cuối) phải cách lần cắt trước ít nhất chừng này giây
 // Cảnh chen ngang chỉ mở khi còn ít nhất 1,5 giây (bị chặn chờ hết CUT_GAP thì có khi chỉ còn 0,3 giây: chớp một cái rồi cắt
@@ -7689,31 +7716,31 @@ const canCutTo = (name, until) => Cam.shot === name || (T - Cam.cutT > CUT_GAP &
   && Cam.shot !== 'landmark' && Cam.shot !== 'lmcine');
 const camTarget = new THREE.Vector3(), camLookTarget = new THREE.Vector3(), camJitter = new THREE.Vector3();
 const fitCenter = new THREE.Vector3(), fitDir = new THREE.Vector3();
-// Đặt camera theo một khối cầu bao toàn bộ sáu tay đua. Dùng góc nhìn hẹp nhất của màn hình
-// (màn 9:16 là chiều ngang) nên cả người đầu lẫn người cuối vẫn nằm trong khung ở mọi khúc cua.
+// Đặt camera theo một khối cầu bao toàn bộ sáu tay đua, chừa lề vừa đủ cho khung ngang 16:9.
 function fitAllRacers(view) {
-  const all = racers.filter((r) => !r.onPodium);
+  const racing = racers.filter((r) => !r.onPodium && !r.finished);
+  const all = racing.length ? racing : racers.filter((r) => !r.onPodium);
   if (!all.length) {
     const c = W(0, 0); camTarget.set(c.x, c.y + 12, c.z + 18); camLookTarget.set(c.x, c.y + 1, c.z); return;
   }
   fitCenter.set(0, 0, 0);
   for (const r of all) fitCenter.add(r.group.position);
   fitCenter.multiplyScalar(1 / all.length); fitCenter.y += 1.4;
-  let radius = 7;
-  for (const r of all) radius = Math.max(radius, fitCenter.distanceTo(r.group.position) + 4.5);
+  let radius = 5.5;
+  for (const r of all) radius = Math.max(radius, fitCenter.distanceTo(r.group.position) + 2.8);
 
   const midZ = all.reduce((sum, r) => sum + r.z, 0) / all.length;
   const ahead = W(midZ - 3, 0), behind = W(midZ + 3, 0);
   const fx = ahead.x - behind.x, fz = ahead.z - behind.z, fl = Math.hypot(fx, fz) || 1;
-  if (view === 'front') fitDir.set(fx / fl, 0.28, fz / fl);
-  else if (view === 'back') fitDir.set(-fx / fl, 0.28, -fz / fl);
-  else fitDir.set(-fz / fl, 0.4, fx / fl);
+  if (view === 'front') fitDir.set(fx / fl, 0.22, fz / fl);
+  else if (view === 'back') fitDir.set(-fx / fl, 0.24, -fz / fl);
+  else fitDir.set(-fz / fl, 0.30, fx / fl);
   fitDir.normalize();
 
-  const verticalHalf = THREE.MathUtils.degToRad(58 / 2);
+  const verticalHalf = THREE.MathUtils.degToRad(52 / 2);
   const horizontalHalf = Math.atan(Math.tan(verticalHalf) * camera.aspect);
   const limitingHalf = Math.min(verticalHalf, horizontalHalf);
-  const distance = radius / Math.sin(limitingHalf * 0.72);
+  const distance = radius / Math.sin(limitingHalf * 0.9);
   camTarget.copy(fitCenter).addScaledVector(fitDir, distance);
   camLookTarget.copy(fitCenter);
 }
@@ -7878,7 +7905,9 @@ function updateCamera(dt) {
     camTarget.set(c.x + Math.sin(Cam.orbit) * 7, c.y + 3.6, c.z + Math.cos(Cam.orbit) * 7);
     camLookTarget.set(c.x, c.y + 2.2, c.z);   // nhìn hơi ngước để thấy cả pháo hoa trên đầu
   } else {
-    if (!BASE_SHOTS.includes(Cam.shot)) { Cam.cycle = -1; nextBaseShot(lead); }
+    if (AdminCam.manual) {
+      if (Cam.shot !== AdminCam.manual) setShot(AdminCam.manual);
+    } else if (!BASE_SHOTS.includes(Cam.shot)) { Cam.cycle = -1; nextBaseShot(lead); }
     else if (Cam.shotT > RACE_SHOTS[Cam.cycle][1]) nextBaseShot(lead);
     const railLat = (side) => side * (HALF_W + 0.9);
     const wideRail = (side) => side * (HALF_W + 2.5);
@@ -8132,7 +8161,7 @@ function updateCamera(dt) {
   Cam.fovKick = Math.max(0, Cam.fovKick - dt * 10);
   // Góc rộng hơn trước cho các cảnh toàn; cảnh cận giữ ống kính hẹp để nhân vật không bị méo
   // Ống kính dài (góc hẹp) cho máy đặt xa bên rào hay đón đầu: bò to, nền gọn, đàn bò dồn lại như truyền hình đua ngựa
-  const LENS = { wideSide: 58, wideFront: 58, wideBack: 58, landmark: 68, lmcine: 46, headon: 34, rail: 50, back: 56, battle: 50, gift: 50, talk: 50, gate: 42, rage: 50, god: 52, finish: 46, close: 46, player: 48 };
+  const LENS = { wideSide: 52, wideFront: 52, wideBack: 52, landmark: 68, lmcine: 46, headon: 34, rail: 50, back: 56, battle: 50, gift: 50, talk: 50, gate: 42, rage: 50, god: 52, finish: 46, close: 46, player: 48 };
   const fov = (LENS[Cam.shot] || (['chase', 'side', 'front', 'wide', 'podium'].includes(Cam.shot) ? 58 : 52)) + Cam.fovKick;
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
 
@@ -8355,7 +8384,7 @@ function banner(text, cls = '') {
 const HAS_TTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
 const Voice = {
   list: [], mc: null, viewer: null, queue: [], current: null, last: {}, serverVoices: [],
-  mcOn: true, readGifts: true, readComments: true, readNames: true, rate: 1.2, rateRev: 3, voiceRev: 6,
+  mcOn: true, readGifts: true, readComments: true, readNames: true, rate: 1.05, rateRev: 4, voiceRev: 7,
   mcName: '', viewerName: '',
 };
 const Pieces = new Map();   // đoạn lời MC đã tải (xem piece())
@@ -8365,9 +8394,9 @@ const VIEWER_RATE = 1.15;
 try {
   const saved = JSON.parse(localStorage.getItem('duabo.voice.v1') || '{}');
   // Máy đã lưu tốc độ của bản trước (1.5 nghe vấp chữ) thì đặt lại mức mới một lần, lần sau tôn trọng thanh trượt
-  if (saved.rateRev !== 3) { delete saved.rate; saved.rateRev = 3; }
+  if (saved.rateRev !== 4) { delete saved.rate; saved.rateRev = 4; }
   // Giọng MC mặc định đã đổi: máy nào còn lưu lựa chọn cũ thì về mặc định một lần
-  if (saved.voiceRev !== 6) { delete saved.mcName; saved.voiceRev = 6; }
+  if (saved.voiceRev !== 7) { delete saved.mcName; saved.voiceRev = 7; }
   Object.assign(Voice, saved);
 } catch {}
 const rateOf = (it) => (it.who === 'viewer' ? VIEWER_RATE : Voice.rate);
@@ -8377,8 +8406,10 @@ function saveVoice() {
 }
 function loadVoices() {
   const server = Voice.serverVoices.map((v) => ({ key: 'srv:' + v.id, label: `${v.name} · máy chủ`, kind: 'server', id: v.id }));
+  const voiceScore = (v) => (/natural/i.test(v.name) ? 8 : 0) + (/google|online/i.test(v.name) ? 5 : 0)
+    + (/nam|minh|male/i.test(v.name) ? 3 : 0) + (!v.localService ? 2 : 0);
   const browser = HAS_TTS ? speechSynthesis.getVoices().filter((v) => /^vi/i.test(v.lang))
-    .sort((a, b) => /natural|online/i.test(b.name) - /natural|online/i.test(a.name))
+    .sort((a, b) => voiceScore(b) - voiceScore(a))
     .map((sv) => ({ key: 'web:' + sv.name, label: `${sv.name} · trình duyệt`, kind: 'browser', sv })) : [];
   Voice.list = [...server, ...browser];
   // Giọng "mặc định" chỉ gợi ý vi-VN: điện thoại thường có giọng Việt nên dùng được, nhưng màn LIVE (LIVE Studio, OBS)
@@ -8610,7 +8641,7 @@ function speakBrowser(it, voice, next) {
   if (voice.sv) { u.voice = voice.sv; u.lang = voice.sv.lang; } else u.lang = 'vi-VN';
   u.rate = rateOf(it);
   // Khi chỉ có một giọng tiếng Việt, đổi cao độ để vẫn phân biệt khán giả với MC
-  u.pitch = it.who === 'viewer' && Voice.viewer === Voice.mc ? 1.35 : 1;
+  u.pitch = it.who === 'viewer' && Voice.viewer === Voice.mc ? 1.28 : 0.94;
   if (it.who === 'viewer') u.volume = 0.45;
   u.onend = u.onerror = next;
   // Chrome đôi khi không bắn sự kiện onend, nên có hạn chờ dự phòng để hàng đợi không bị kẹt
@@ -9491,6 +9522,10 @@ function showOfflineRoom(d) {
     for (const r of [...racers]) if (!active.has(r.id)) removeOfflineRacer(r.id);
     for (const p of d.activePlayers) if (!byId.has(p.id)) ingest({ type: 'join_race', userId: p.id, nickname: p.name, text: '' });
   }
+  // Server đã chốt lượt thì hàng chờ trên màn hình cũng phải sạch, không mang tên cũ sang lượt mới.
+  if (state === 'result' && d.count === 0) {
+    pending.clear(); $('nextChips').innerHTML = ''; $('nextCount').textContent = '';
+  }
 }
 function connectOfflineRoom() {
   const ws = OfflineRoom.ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/offline/game-ws');
@@ -9512,12 +9547,34 @@ if (location.protocol.startsWith('http')) {
   fetch('/offline/info').then((r) => r.json()).then(showOfflineRoom).catch(() => {});
   connectOfflineRoom();
   setInterval(() => {
-    $('offlineJoin').classList.toggle('hidden', state !== 'lobby' && state !== 'result');
+    $('offlineJoin').classList.toggle('hidden', state !== 'lobby');
     if (OfflineRoom.ws?.readyState === WebSocket.OPEN) {
-      OfflineRoom.ws.send(JSON.stringify({ type: 'game_state', state, round }));
+      OfflineRoom.ws.send(JSON.stringify({ type: 'game_state', state, round, winnerId: state === 'result' && champ ? champ.id : '' }));
     }
   }, 700);
 }
+// Bảng điều khiển chỉ nằm trên màn hình trường đua; điện thoại người chơi không có các nút này.
+$('adminToggle').onclick = () => $('adminPanel').classList.toggle('open');
+$('adminStart').onclick = () => {
+  ac();
+  if (state === 'lobby') startReady(true);
+  else if (state === 'ready') startRace();
+  else if (state === 'result') newLobby();
+};
+for (const button of document.querySelectorAll('[data-camera]')) button.onclick = () => {
+  const mode = button.dataset.camera;
+  AdminCam.manual = mode === 'auto' ? null : mode;
+  document.querySelectorAll('[data-camera]').forEach((b) => b.classList.toggle('active', b === button));
+  $('adminState').textContent = `Camera: ${mode === 'auto' ? 'tự động' : button.textContent.toLowerCase()}`;
+  if (AdminCam.manual && state === 'race') setShot(AdminCam.manual);
+};
+window.addEventListener('keydown', (e) => {
+  if (/INPUT|SELECT|TEXTAREA/.test(e.target?.tagName || '')) return;
+  const key = { Digit1: 'wideFront', Digit2: 'wideBack', Digit3: 'wideSide' }[e.code];
+  if (key) document.querySelector(`[data-camera="${key}"]`)?.click();
+  if (e.code === 'KeyA') document.querySelector('[data-camera="auto"]')?.click();
+  if (e.code === 'KeyS') $('adminStart').click();
+});
 // Chỉ dùng khi phát triển: thêm ?debug vào link để lấy scene/renderer từ console (chụp toàn cảnh, soi vị trí vật)
 // Kiểm thử: đường, khán giả, cổng đang dùng phải thuộc đúng map đang chạy (chỉ có khi ?debug)
 if (params.has('debug')) window.__trackState = () => ({ TD, crowd, obstacles, startGate });

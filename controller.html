@@ -17,6 +17,11 @@
     .primary, .leave { width: 100%; border: 0; border-radius: 16px; padding: 16px; margin-top: 14px; font: inherit;
       font-weight: 900; font-size: 20px; color: #281000; background: linear-gradient(#ffd95c, #eaa70e); }
     #controller { display: none; }
+    #winner { display: none; padding: 28px 20px; border: 3px solid #ffd34d; border-radius: 24px;
+      background: linear-gradient(160deg, #7a160b, #241006); box-shadow: 0 0 45px #ffd34d66; }
+    #winner .cup { font-size: min(35vw, 150px); line-height: 1; animation: win 700ms ease-in-out infinite alternate; }
+    #winner h1 { font-size: clamp(34px, 11vw, 56px); }
+    @keyframes win { to { transform: translateY(-8px) scale(1.06); filter: drop-shadow(0 0 18px #ffd34d); } }
     #arrow { width: min(72vw, 320px); aspect-ratio: 1; margin: 22px auto 12px; border: 8px solid #ffe174;
       border-radius: 50%; display: grid; place-items: center; color: white; background: linear-gradient(145deg, #f54c2f, #a80f08);
       box-shadow: 0 14px 0 #6e0905, 0 22px 35px #000a; touch-action: manipulation; user-select: none; }
@@ -44,12 +49,19 @@
     <div id="rate">TAP THẬT NHANH!</div>
     <button class="leave" id="leave">Rời phòng</button>
   </section>
+  <section id="winner">
+    <div class="cup">🏆</div>
+    <h1>BẠN VÔ ĐỊCH!</h1>
+    <p>Chúc mừng <b id="winnerName"></b> đã về nhất!</p>
+    <p>Chuẩn bị quét QR để tham gia lượt tiếp theo.</p>
+  </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('duabo.player.token') || '';
 let playerName = localStorage.getItem('duabo.player.name') || '';
-let ws, decay;
+let ws, decay, tapFlush;
+let queuedTaps = 0, tapSeq = 0;
 let sessionEnded = false;
 $('name').value = playerName;
 
@@ -84,7 +96,7 @@ function connect() {
       $('rate').textContent = d.rate >= 15 ? '🔥 CỰC NHANH!' : d.rate >= 9 ? '⚡ RẤT NHANH!' : d.rate >= 4 ? 'NHANH HƠN NỮA!' : 'TAP THẬT NHANH!';
       clearTimeout(decay); decay = setTimeout(() => $('rate').textContent = 'TAP THẬT NHANH!', 700);
     }
-    if (d.type === 'session_ended') returnToLogin('Vòng đua đã kết thúc. Quét QR hoặc nhập tên để chơi vòng mới.');
+    if (d.type === 'session_ended') finishSession(!!d.winner);
   };
   socket.onclose = async () => {
     if (ws !== socket || sessionEnded) return;
@@ -99,18 +111,45 @@ function returnToLogin(message) {
   ws?.close();
   localStorage.removeItem('duabo.player.token'); token = '';
   $('controller').style.display = 'none'; $('login').style.display = 'block';
+  $('winner').style.display = 'none';
   $('loginStatus').className = ''; $('loginStatus').textContent = message;
   setTimeout(() => { sessionEnded = false; }, 300);
 }
+function finishSession(winner) {
+  sessionEnded = true;
+  ws?.close();
+  clearTimeout(tapFlush); queuedTaps = 0;
+  localStorage.removeItem('duabo.player.token');
+  localStorage.removeItem('duabo.player.name');
+  token = ''; playerName = ''; $('name').value = '';
+  $('controller').style.display = 'none';
+  if (!winner) return returnToLogin('Vòng đua đã kết thúc. Quét QR hoặc nhập tên để chơi vòng mới.');
+  $('login').style.display = 'none'; $('winner').style.display = 'block';
+  $('winnerName').textContent = $('hello').textContent;
+  navigator.vibrate?.([100, 70, 180, 70, 300]);
+  setTimeout(() => returnToLogin('Bạn vừa vô địch! Nhập tên để chơi lượt mới.'), 6500);
+}
+function flushTaps() {
+  tapFlush = null;
+  if (!queuedTaps) return;
+  if (ws?.readyState === WebSocket.OPEN) {
+    const count = Math.min(6, queuedTaps); queuedTaps -= count;
+    ws.send(JSON.stringify({ type: 'tap', count, seq: ++tapSeq }));
+  } else queuedTaps = 0;
+  if (queuedTaps) tapFlush = setTimeout(flushTaps, 35);
+}
 function tap(event) {
   event.preventDefault();
-  if (ws?.readyState === WebSocket.OPEN) ws.send('{"type":"tap"}');
+  // Gom các lần chạm trong một khung rất ngắn để Wi-Fi không làm rơi hàng loạt gói nhỏ.
+  queuedTaps = Math.min(12, queuedTaps + 1);
+  if (!tapFlush) tapFlush = setTimeout(flushTaps, 35);
   $('arrow').classList.add('down'); setTimeout(() => $('arrow').classList.remove('down'), 65);
   navigator.vibrate?.(12);
 }
 $('join').onclick = join;
 $('name').onkeydown = (e) => { if (e.key === 'Enter') join(); };
 $('arrow').addEventListener('pointerdown', tap);
+window.addEventListener('keydown', (e) => { if ((e.code === 'Space' || e.code === 'ArrowRight') && $('controller').style.display !== 'none') tap(e); });
 $('leave').onclick = async () => {
   sessionEnded = true;
   ws?.close(); await fetch('/offline/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});

@@ -17,7 +17,7 @@ from aiohttp import WSMsgType, web
 
 
 MAX_PLAYERS = 6
-MAX_TAPS_PER_SECOND = 18
+MAX_TAPS_PER_SECOND = 24
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,80}$")
 
 
@@ -70,10 +70,16 @@ class OfflineBridge:
         await self.broadcast_status()
         self.log(f"RỜI PHÒNG | {player['name']} ({reason}) | còn {len(self.players)}/{MAX_PLAYERS}")
 
-    async def finish_round(self) -> None:
+    async def finish_round(self, winner_id: str = "") -> None:
         """Hết một vòng: thu hồi toàn bộ vé chơi và trả điện thoại về màn hình đăng nhập."""
         sockets = {ws for group in self.controllers.values() for ws in group}
-        await self.broadcast(sockets, {"type": "session_ended", "message": "Vòng đua đã kết thúc"})
+        # Gửi riêng kết quả để điện thoại của nhà vô địch hiện màn chúc mừng.
+        for token, group in list(self.controllers.items()):
+            await self.broadcast(group, {
+                "type": "session_ended",
+                "message": "Vòng đua đã kết thúc",
+                "winner": bool(winner_id and token == winner_id),
+            })
         names = [p["name"] for p in self.players.values()]
         self.players.clear()
         self.controllers.clear()
@@ -161,6 +167,10 @@ class OfflineBridge:
         if token and not TOKEN_RE.fullmatch(token):
             token = ""
         current = self.players.get(token) if token else None
+        # Một lượt chơi chỉ nhận người trong phòng chờ. Không cho đăng ký ở màn kết quả,
+        # nếu không tên của lượt sau sẽ lẫn với danh sách vừa đua xong.
+        if current is None and self.game_state.get("state") != "lobby":
+            return web.json_response({"error": "Ván đang chạy, vui lòng chờ phòng mới"}, status=409)
         if current is None and len(self.players) >= MAX_PLAYERS:
             return web.json_response({"error": "Phòng đã đủ 6 người"}, status=409)
         if current is None:
@@ -212,13 +222,14 @@ class OfflineBridge:
                         previous = self.game_state.get("state")
                         round_number = int(data.get("round") or 1)
                         changed = state != previous or round_number != self.game_state.get("round")
+                        winner_id = str(data.get("winnerId") or "")
                         self.game_state = {"state": state, "round": round_number}
                         if changed:
                             labels = {"lobby": "CHỜ NGƯỜI", "ready": "CHUẨN BỊ", "race": "ĐANG ĐUA", "result": "KẾT QUẢ"}
                             self.log(f"TRẠNG THÁI | {labels[state]} | ván {round_number} | {len(self.players)}/{MAX_PLAYERS} người")
                             await self.broadcast_status()
                         if state == "result" and previous != "result":
-                            await self.finish_round()
+                            await self.finish_round(winner_id)
                         # Sang ván mới, đưa lại các tay cầm vẫn đang trong phòng vào danh sách đua.
                         if state == "lobby" and previous != "lobby":
                             for p in self.players.values():
@@ -257,22 +268,28 @@ class OfflineBridge:
                 if data.get("type") != "tap":
                     continue
                 now = time.monotonic()
+                try:
+                    requested = max(1, min(6, int(data.get("count") or 1)))
+                except (TypeError, ValueError):
+                    requested = 1
                 taps = player["taps"]
                 while taps and now - taps[0] >= 1:
                     taps.popleft()
-                if len(taps) >= MAX_TAPS_PER_SECOND:
+                accepted = min(requested, MAX_TAPS_PER_SECOND - len(taps))
+                if accepted <= 0:
+                    await self.send_json(ws, {"type": "tap_ack", "rate": len(taps), "accepted": 0})
                     continue
-                taps.append(now)
+                taps.extend([now] * accepted)
                 player["seen"] = time.time()
-                player["tap_log_count"] += 1
+                player["tap_log_count"] += accepted
                 if now - player["tap_log_at"] >= 1:
                     self.log(f"TAP | {player['name']} | {player['tap_log_count']} lần/giây")
                     player["tap_log_count"] = 0
                     player["tap_log_at"] = now
                 await self.broadcast(self.games, {
-                    "type": "tap", "userId": token, "nickname": player["name"], "count": 1,
+                    "type": "tap", "userId": token, "nickname": player["name"], "count": accepted,
                 })
-                await self.send_json(ws, {"type": "tap_ack", "rate": len(taps)})
+                await self.send_json(ws, {"type": "tap_ack", "rate": len(taps), "accepted": accepted})
         finally:
             group.discard(ws)
             if not group and token in self.players:
