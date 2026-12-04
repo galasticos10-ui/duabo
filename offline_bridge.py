@@ -46,6 +46,43 @@ class OfflineBridge:
         self.game_state = {"state": "lobby", "round": 1}
         self.lan_host = lan_ip()
 
+    async def expire_unconnected(self, token: str) -> None:
+        """Không để một lượt đăng ký bỏ dở chiếm chỗ trong phòng."""
+        await asyncio.sleep(12)
+        if token in self.players and token not in self.controllers:
+            await self.remove_player(token, "không kết nối tay cầm")
+
+    async def remove_player(self, token: str, reason: str = "rời phòng") -> None:
+        player = self.players.pop(token, None)
+        if not player:
+            return
+        await self.broadcast(self.games, {"type": "player_left", "userId": token})
+        racing = self.game_state.get("state") in ("ready", "race")
+        if racing and len(self.players) < MAX_PLAYERS:
+            self.game_state = {**self.game_state, "state": "lobby"}
+            await self.broadcast(self.games, {"type": "room_abort", "reason": "Thiếu người chơi"})
+            # room_abort dựng lại phòng chờ; đưa những người còn kết nối trở lại đúng thứ tự đã vào.
+            for p in self.players.values():
+                if p["id"] in self.controllers:
+                    await self.broadcast(self.games, {
+                        "type": "join_race", "userId": p["id"], "nickname": p["name"], "text": "",
+                    })
+        await self.broadcast_status()
+        self.log(f"RỜI PHÒNG | {player['name']} ({reason}) | còn {len(self.players)}/{MAX_PLAYERS}")
+
+    async def finish_round(self) -> None:
+        """Hết một vòng: thu hồi toàn bộ vé chơi và trả điện thoại về màn hình đăng nhập."""
+        sockets = {ws for group in self.controllers.values() for ws in group}
+        await self.broadcast(sockets, {"type": "session_ended", "message": "Vòng đua đã kết thúc"})
+        names = [p["name"] for p in self.players.values()]
+        self.players.clear()
+        self.controllers.clear()
+        for ws in sockets:
+            if not ws.closed:
+                await ws.close(code=1000, message=b"round finished")
+        await self.broadcast_status()
+        self.log(f"KẾT THÚC VÒNG | đã đưa {len(names)} người chơi ra khỏi phòng")
+
     def join_url(self, request: web.Request) -> str:
         configured = os.environ.get("GAME_URL", "").strip().rstrip("/")
         if configured:
@@ -68,6 +105,10 @@ class OfflineBridge:
             "count": len(self.players),
             "max": MAX_PLAYERS,
             "players": [{"id": p["id"], "name": p["name"]} for p in self.players.values()],
+            "activePlayers": [
+                {"id": p["id"], "name": p["name"]}
+                for p in self.players.values() if p["id"] in self.controllers
+            ],
             **self.game_state,
         }
 
@@ -129,13 +170,12 @@ class OfflineBridge:
                 "tap_log_at": time.monotonic(), "tap_log_count": 0,
             }
             self.players[token] = current
+            asyncio.create_task(self.expire_unconnected(token))
         else:
             current["name"] = name
             current.setdefault("tap_log_at", time.monotonic())
             current.setdefault("tap_log_count", 0)
         current["seen"] = time.time()
-        event = {"type": "join_race", "userId": token, "nickname": name, "text": ""}
-        await self.broadcast(self.games, event)
         await self.broadcast_status()
         self.log(f"Người chơi LAN vào phòng: {name} ({len(self.players)}/{MAX_PLAYERS})")
         return web.json_response({"token": token, "player": {"id": token, "name": name}, **self.status()})
@@ -145,11 +185,7 @@ class OfflineBridge:
             token = str((await request.json()).get("token") or "")
         except (ValueError, TypeError):
             token = ""
-        player = self.players.pop(token, None)
-        if player:
-            await self.broadcast(self.games, {"type": "player_left", "userId": token})
-            await self.broadcast_status()
-            self.log(f"RỜI PHÒNG | {player['name']} | còn {len(self.players)}/{MAX_PLAYERS}")
+        await self.remove_player(token)
         return web.json_response({"ok": True})
 
     async def game_ws(self, request: web.Request) -> web.WebSocketResponse:
@@ -179,6 +215,8 @@ class OfflineBridge:
                             labels = {"lobby": "CHỜ NGƯỜI", "ready": "CHUẨN BỊ", "race": "ĐANG ĐUA", "result": "KẾT QUẢ"}
                             self.log(f"TRẠNG THÁI | {labels[state]} | ván {round_number} | {len(self.players)}/{MAX_PLAYERS} người")
                             await self.broadcast_status()
+                        if state == "result" and previous != "result":
+                            await self.finish_round()
                         # Sang ván mới, đưa lại các tay cầm vẫn đang trong phòng vào danh sách đua.
                         if state == "lobby" and previous != "lobby":
                             for p in self.players.values():
@@ -198,8 +236,13 @@ class OfflineBridge:
         ws = web.WebSocketResponse(heartbeat=20)
         await ws.prepare(request)
         group = self.controllers.setdefault(token, set())
+        first_connection = not group
         group.add(ws)
         self.log(f"TAY CẦM | {player['name']} đã kết nối")
+        if first_connection:
+            await self.broadcast(self.games, {
+                "type": "join_race", "userId": token, "nickname": player["name"], "text": "",
+            })
         await self.send_json(ws, {**self.status(), "type": "ready", "name": player["name"]})
         try:
             async for msg in ws:
@@ -230,9 +273,10 @@ class OfflineBridge:
                 await self.send_json(ws, {"type": "tap_ack", "rate": len(taps)})
         finally:
             group.discard(ws)
-            if not group:
+            if not group and token in self.players:
                 self.controllers.pop(token, None)
                 self.log(f"TAY CẦM | {player['name']} đã ngắt kết nối")
+                await self.remove_player(token, "mất kết nối tay cầm")
         return ws
 
     async def controller_page(self, _request: web.Request) -> web.FileResponse:

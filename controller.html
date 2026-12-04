@@ -50,6 +50,7 @@ const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('duabo.player.token') || '';
 let playerName = localStorage.getItem('duabo.player.name') || '';
 let ws, decay;
+let sessionEnded = false;
 $('name').value = playerName;
 
 async function join() {
@@ -71,9 +72,9 @@ function showController() {
 }
 function connect() {
   ws?.close();
-  ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/offline/controller-ws?token=' + encodeURIComponent(token));
-  ws.onopen = () => $('status').textContent = 'Đã kết nối · chờ cuộc đua bắt đầu';
-  ws.onmessage = (event) => {
+  const socket = ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/offline/controller-ws?token=' + encodeURIComponent(token));
+  socket.onopen = () => $('status').textContent = 'Đã kết nối · chờ cuộc đua bắt đầu';
+  socket.onmessage = (event) => {
     let d; try { d = JSON.parse(event.data); } catch { return; }
     if (d.type === 'room_status' || d.type === 'ready') {
       const text = { lobby: `Chờ người chơi (${d.count}/${d.max})`, ready: 'Chuẩn bị xuất phát!', race: 'TAP NHANH ĐỂ TĂNG TỐC!', result: 'Đã về đích!' };
@@ -83,8 +84,23 @@ function connect() {
       $('rate').textContent = d.rate >= 15 ? '🔥 CỰC NHANH!' : d.rate >= 9 ? '⚡ RẤT NHANH!' : d.rate >= 4 ? 'NHANH HƠN NỮA!' : 'TAP THẬT NHANH!';
       clearTimeout(decay); decay = setTimeout(() => $('rate').textContent = 'TAP THẬT NHANH!', 700);
     }
+    if (d.type === 'session_ended') returnToLogin('Vòng đua đã kết thúc. Quét QR hoặc nhập tên để chơi vòng mới.');
   };
-  ws.onclose = () => { $('status').textContent = 'Mất kết nối, đang nối lại…'; setTimeout(connect, 1000); };
+  socket.onclose = async () => {
+    if (ws !== socket || sessionEnded) return;
+    const info = await fetch('/offline/info').then((r) => r.json()).catch(() => null);
+    if (!info || info.players?.some((p) => p.id === token)) {
+      $('status').textContent = 'Mất kết nối, đang nối lại…'; setTimeout(connect, 1000);
+    } else returnToLogin('Bạn đã rời phòng. Hãy vào lại để chơi vòng mới.');
+  };
+}
+function returnToLogin(message) {
+  sessionEnded = true;
+  ws?.close();
+  localStorage.removeItem('duabo.player.token'); token = '';
+  $('controller').style.display = 'none'; $('login').style.display = 'block';
+  $('loginStatus').className = ''; $('loginStatus').textContent = message;
+  setTimeout(() => { sessionEnded = false; }, 300);
 }
 function tap(event) {
   event.preventDefault();
@@ -96,8 +112,9 @@ $('join').onclick = join;
 $('name').onkeydown = (e) => { if (e.key === 'Enter') join(); };
 $('arrow').addEventListener('pointerdown', tap);
 $('leave').onclick = async () => {
+  sessionEnded = true;
   ws?.close(); await fetch('/offline/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {});
-  localStorage.removeItem('duabo.player.token'); token = ''; location.reload();
+  returnToLogin('Bạn đã rời phòng.');
 };
 // Sau khi server khởi động lại, đăng ký lại token cũ thay vì kẹt ở vòng nối lại WebSocket.
 if (token && playerName) join();
