@@ -3,6 +3,8 @@ services:
     name: dua-bo
     runtime: python
     plan: free
+    branch: main
+    autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt
     startCommand: python server.py --host 0.0.0.0
     healthCheckPath: /healthz
